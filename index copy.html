@@ -1,0 +1,702 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>OBBY 3D</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;overflow:hidden;font-family:Arial;background:#87ceeb}
+#hud{position:fixed;top:15px;left:15px;padding:14px;background:#101827dd;color:white;border-radius:12px;line-height:1.8;z-index:5}
+#message{position:fixed;bottom:25px;left:50%;transform:translateX(-50%);background:#101827dd;color:white;padding:13px 22px;border-radius:12px;text-align:center;z-index:5}
+#crosshair{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);color:white;font-size:25px;pointer-events:none}
+#menu{position:fixed;inset:0;background:#000a;display:grid;place-items:center;z-index:10}
+#panel{background:#17243b;color:white;padding:35px;border-radius:20px;text-align:center;max-width:430px;margin:15px}
+button{background:#22c55e;color:white;border:0;border-radius:10px;padding:14px 30px;font-size:18px;font-weight:bold;cursor:pointer}
+#ability{position:fixed;top:15px;right:15px;background:#17243b;color:white;padding:12px 18px;border-radius:12px;z-index:5}
+</style>
+</head>
+<body>
+
+<div id="hud">
+<b>🏁 OBBY 3D</b><br>
+WASD: Moverse<br>
+Ratón: Mirar<br>
+ESPACIO: Saltar<br>
+<span id="progress">Progreso: 0%</span>
+</div>
+
+<div id="ability">Habilidad: Salto normal</div>
+<div id="crosshair">+</div>
+<div id="message">¡Completa el recorrido!</div>
+
+<div id="menu">
+ <div id="panel">
+  <h1>OBBY 3D</h1>
+  <p>Un recorrido lleno de obstáculos.</p>
+  <p>WASD para moverte · Ratón para mirar.</p>
+  <p>ESPACIO para saltar.</p>
+  <button id="play">JUGAR</button>
+ </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.149.0/build/three.min.js"></script>
+<script>
+const scene=new THREE.Scene();
+
+// CIELO
+const skyGeometry=new THREE.SphereGeometry(600,32,24);
+const skyMaterial=new THREE.ShaderMaterial({
+ side:THREE.BackSide,
+ vertexShader:`
+ varying vec3 vPosition;
+ void main(){
+  vPosition=normalize(position);
+  gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);
+ }`,
+ fragmentShader:`
+ varying vec3 vPosition;
+ void main(){
+  float h=normalize(vPosition).y;
+  vec3 horizon=vec3(0.72,0.84,0.91);
+  vec3 middle=vec3(0.30,0.62,0.86);
+  vec3 top=vec3(0.12,0.34,0.65);
+  vec3 color=mix(horizon,middle,smoothstep(-0.12,0.35,h));
+  color=mix(color,top,smoothstep(0.35,0.95,h));
+  gl_FragColor=vec4(color,1.0);
+ }`
+});
+scene.add(new THREE.Mesh(skyGeometry,skyMaterial));
+scene.fog=new THREE.Fog(0x9bbdce,100,330);
+
+const camera=new THREE.PerspectiveCamera(75,innerWidth/innerHeight,.1,1000);
+const renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(innerWidth,innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.shadowMap.enabled=true;
+renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+renderer.outputEncoding=THREE.sRGBEncoding;
+document.body.appendChild(renderer.domElement);
+
+// ILUMINACIÓN REDUCIDA
+scene.add(new THREE.HemisphereLight(0xd9edff,0x526044,0.75));
+
+const sun=new THREE.DirectionalLight(0xfff3d9,0.85);
+sun.position.set(-60,100,40);
+sun.castShadow=true;
+sun.shadow.mapSize.set(2048,2048);
+scene.add(sun);
+
+// SOL
+const sunBall=new THREE.Mesh(
+ new THREE.SphereGeometry(8,32,32),
+ new THREE.MeshBasicMaterial({color:0xfff2c4})
+);
+sunBall.position.set(-100,100,-160);
+scene.add(sunBall);
+
+// MONTAÑAS
+function mountain(x,z,radius,height,seed){
+ const vertices=[];
+ const colors=[];
+ const indices=[];
+ const segments=18;
+ const rings=7;
+
+ const greenColors=[
+  new THREE.Color(0x426b37),
+  new THREE.Color(0x527d3d),
+  new THREE.Color(0x658b48),
+  new THREE.Color(0x788b55)
+ ];
+ const rockColors=[
+  new THREE.Color(0x777b79),
+  new THREE.Color(0x969995),
+  new THREE.Color(0x555d5d),
+  new THREE.Color(0xa6a59d)
+ ];
+
+ for(let r=0;r<rings;r++){
+  const t=r/(rings-1);
+  const currentRadius=radius*(1-t)*(
+   0.88+0.12*Math.sin(seed+r*2)
+  );
+
+  for(let i=0;i<segments;i++){
+   const angle=i/segments*Math.PI*2;
+   const variation=1+0.13*Math.sin(i*2.7+seed)+0.08*Math.cos(i*4.1+seed);
+   const px=Math.cos(angle)*currentRadius*variation;
+   const pz=Math.sin(angle)*currentRadius*variation;
+   const py=t*height+Math.sin(i*1.7+seed)*t*height*.045;
+
+   vertices.push(px,py,pz);
+
+   let color;
+   if(t<0.58){
+    color=greenColors[Math.floor((i+seed)%greenColors.length)];
+   }else{
+    color=rockColors[Math.floor((i+seed)%rockColors.length)];
+   }
+   color=color.clone().multiplyScalar(.88+0.22*Math.sin(i*3+seed));
+   colors.push(color.r,color.g,color.b);
+  }
+ }
+
+ for(let r=0;r<rings-1;r++){
+  for(let i=0;i<segments;i++){
+   const a=r*segments+i;
+   const b=r*segments+(i+1)%segments;
+   const c=(r+1)*segments+i;
+   const d=(r+1)*segments+(i+1)%segments;
+   indices.push(a,c,b,b,c,d);
+  }
+ }
+
+ const topIndex=vertices.length/3;
+ vertices.push(0,height*1.05,0);
+ colors.push(.48,.49,.46);
+
+ for(let i=0;i<segments;i++){
+  const a=(rings-1)*segments+i;
+  const b=(rings-1)*segments+(i+1)%segments;
+  indices.push(a,topIndex,b);
+ }
+
+ const geometry=new THREE.BufferGeometry();
+ geometry.setAttribute("position",new THREE.Float32BufferAttribute(vertices,3));
+ geometry.setAttribute("color",new THREE.Float32BufferAttribute(colors,3));
+ geometry.setIndex(indices);
+ geometry.computeVertexNormals();
+
+ const mesh=new THREE.Mesh(
+  geometry,
+  new THREE.MeshStandardMaterial({
+   vertexColors:true,
+   flatShading:true,
+   roughness:1
+  })
+ );
+ mesh.position.set(x,-9,z);
+ mesh.castShadow=true;
+ mesh.receiveShadow=true;
+ scene.add(mesh);
+}
+
+for(let i=0;i<32;i++){
+ const side=i%2===0?-1:1;
+ mountain(
+  side*(42+(i%5)*13),
+  -i*13-5,
+  18+(i%4)*5,
+  32+(i%5)*10,
+  i*3.7
+ );
+}
+
+// ROCAS
+for(let i=0;i<65;i++){
+ const side=i%2===0?-1:1;
+ const rock=new THREE.Mesh(
+  new THREE.DodecahedronGeometry(1.5+(i%4)*.7,0),
+  new THREE.MeshStandardMaterial({
+   color:[0x777b78,0x96958e,0x5d625f,0x85847e][i%4],
+   roughness:1,
+   flatShading:true
+  })
+ );
+ rock.position.set(
+  side*(28+(i%6)*8),
+  -7+(i%3)*1.5,
+  -i*4.8-8
+ );
+ rock.rotation.set(i*.4,i*.8,i*.3);
+ rock.scale.set(1.5,1,1.2);
+ scene.add(rock);
+}
+
+// NUBES
+for(let i=0;i<38;i++){
+ const cloud=new THREE.Group();
+ const cloudMaterial=new THREE.MeshStandardMaterial({
+  color:0xffffff,
+  roughness:1,
+  transparent:true,
+  opacity:.88
+ });
+
+ const count=5+(i%4);
+ for(let j=0;j<count;j++){
+  const puff=new THREE.Mesh(
+   new THREE.SphereGeometry(2+(j%3)*.6,16,12),
+   cloudMaterial
+  );
+  puff.position.set(
+   j*2.8-count*1.3,
+   Math.sin(j*1.4)*.8,
+   Math.cos(j*1.2)*1.2
+  );
+  puff.scale.set(1.5,.65,1);
+  cloud.add(puff);
+ }
+
+ cloud.position.set(
+  Math.sin(i*4)*65,
+  25+(i%5)*5,
+  -i*11-20
+ );
+ cloud.scale.setScalar(1+(i%3)*.3);
+ scene.add(cloud);
+}
+
+// TEXTURA DE CÉSPED
+function createGrassTexture(){
+ const canvas=document.createElement("canvas");
+ canvas.width=512;
+ canvas.height=512;
+ const ctx=canvas.getContext("2d");
+
+ ctx.fillStyle="#285b2c";
+ ctx.fillRect(0,0,512,512);
+
+ // Manchas de diferentes tonos verdes
+ for(let i=0;i<8500;i++){
+  const x=Math.random()*512;
+  const y=Math.random()*512;
+  const size=1+Math.random()*5;
+  const colors=["#1f4d25","#356f30","#47833a","#285b2c","#5b9143"];
+  ctx.globalAlpha=.25+Math.random()*.4;
+  ctx.fillStyle=colors[Math.floor(Math.random()*colors.length)];
+  ctx.beginPath();
+  ctx.ellipse(x,y,size,size*.6,Math.random()*3,0,Math.PI*2);
+  ctx.fill();
+ }
+
+ // Pequeñas briznas de hierba
+ for(let i=0;i<1800;i++){
+  const x=Math.random()*512;
+  const y=Math.random()*512;
+  ctx.globalAlpha=.5;
+  ctx.strokeStyle=Math.random()>.5?"#83a94c":"#173f20";
+  ctx.lineWidth=1+Math.random()*1.5;
+  ctx.beginPath();
+  ctx.moveTo(x,y);
+  ctx.lineTo(x+(Math.random()-.5)*4,y-3-Math.random()*7);
+  ctx.stroke();
+ }
+
+ ctx.globalAlpha=1;
+ const texture=new THREE.CanvasTexture(canvas);
+ texture.wrapS=THREE.RepeatWrapping;
+ texture.wrapT=THREE.RepeatWrapping;
+ texture.repeat.set(35,35);
+ texture.anisotropy=renderer.capabilities.getMaxAnisotropy();
+ return texture;
+}
+
+// SUELO DE CÉSPED VERDE
+const grassTexture=createGrassTexture();
+const ground=new THREE.Mesh(
+ new THREE.PlaneGeometry(500,500),
+ new THREE.MeshBasicMaterial({
+  map:grassTexture,
+  color:0xffffff
+ })
+);
+ground.rotation.x=-Math.PI/2;
+ground.position.y=-9;
+ground.receiveShadow=true;
+scene.add(ground);
+
+// PLATAFORMAS
+const platforms=[];
+const movingPlatforms=[];
+
+function platform(x,y,z,w,d,color){
+ const mesh=new THREE.Mesh(
+  new THREE.BoxGeometry(w,.6,d),
+  new THREE.MeshStandardMaterial({
+   color,
+   roughness:.75
+  })
+ );
+ mesh.position.set(x,y-.3,z);
+ mesh.receiveShadow=true;
+ mesh.castShadow=true;
+ scene.add(mesh);
+
+ // BORDE OSCURO PARA DISTINGUIR PLATAFORMAS
+ const outline=new THREE.LineSegments(
+  new THREE.EdgesGeometry(new THREE.BoxGeometry(w,.6,d)),
+  new THREE.LineBasicMaterial({color:0x17211a,transparent:true,opacity:.9})
+ );
+ mesh.add(outline);
+
+ const p={x,y,z,w,d,mesh};
+ platforms.push(p);
+ return p;
+}
+
+// PLATAFORMAS MÓVILES
+function movingPlatform(x,y,z,w,d,color,range,speed,phase=0){
+ const p=platform(x,y,z,w,d,color);
+
+ p.moving={
+  startX:x,
+  range,
+  speed,
+  phase,
+  previousX:x
+ };
+
+ movingPlatforms.push(p);
+ return p;
+}
+
+// OBSTÁCULOS
+const hazards=[];
+
+function hazard(x,y,z,w,h,d,moving=false){
+ const mesh=new THREE.Mesh(
+  new THREE.BoxGeometry(w,h,d),
+  new THREE.MeshStandardMaterial({
+   color:0xef2929,
+   emissive:0x550000
+  })
+ );
+ mesh.position.set(x,y+h/2,z);
+ mesh.castShadow=true;
+ scene.add(mesh);
+
+ hazards.push({
+  mesh,x,y,z,w,h,d,moving,
+  startX:x,
+  phase:Math.random()*Math.PI*2
+ });
+}
+
+// SECCIÓN 1
+platform(0,0,0,10,10,0x64748b);
+platform(0,0,-9,5,5,0xf59e0b);
+platform(-4,1,-17,4,4,0x38bdf8);
+platform(2,2,-25,4,4,0xa78bfa);
+platform(2,2,-33,6,5,0xf97316);
+
+hazard(2,2,-33,5,.65,.45);
+
+platform(-3,2.5,-41,2.2,7,0x38bdf8);
+platform(-3,3,-49,5,5,0x22c55e);
+
+// SECCIÓN 2: DESBLOQUEO
+platform(-3,3,-57,7,7,0x16a34a);
+
+const powerup=new THREE.Mesh(
+ new THREE.TorusGeometry(1.1,.18,12,32),
+ new THREE.MeshStandardMaterial({
+  color:0x00ffff,
+  emissive:0x008899
+ })
+);
+powerup.position.set(-3,4.7,-57);
+scene.add(powerup);
+
+// SECCIÓN 3: DOBLE SALTO
+platform(4,3.8,-69,3.4,3.4,0x8b5cf6);
+platform(8,4.2,-81,3.2,3.2,0xf59e0b);
+platform(1,4.8,-93,3.5,3.5,0x38bdf8);
+platform(-6,5.3,-105,3.5,3.5,0xa78bfa);
+
+// OBSTÁCULO MÓVIL
+platform(-6,5.5,-116,5,5,0x64748b);
+hazard(-6,5.5,-116,4,.65,.5,true);
+
+// SECCIÓN 4
+platform(2,6,-128,3.5,3.5,0xf97316);
+
+// PLATAFORMA DEL SEGUNDO CHECKPOINT (54%)
+const checkpoint2Platform=platform(9,6.5,-140,3.5,3.5,0x22c55e);
+
+platform(2,7,-152,4,4,0x38bdf8);
+platform(-5,7.5,-164,4,4,0xa78bfa);
+
+platform(-5,8,-176,6,5,0x22c55e);
+hazard(-5,8,-176,5,.65,.45);
+
+// SECCIÓN 5: PARTE FINAL
+platform(-11,8.5,-188,3.5,3.5,0xf59e0b);
+
+// PRIMERA PLATAFORMA MÓVIL
+movingPlatform(-1,9,-200,3.5,3.5,0x38bdf8,2.2,1.0,0);
+
+// PLATAFORMA FIJA
+platform(8,9.5,-212,4,4,0xa78bfa);
+
+// SEGUNDA PLATAFORMA MÓVIL
+movingPlatform(8,9.5,-224,6,6,0x64748b,2.5,.85,1.5);
+hazard(8,9.5,-224,5,.7,.5,true);
+
+// PLATAFORMA FIJA
+platform(-2,10,-236,4,4,0x22c55e);
+
+// TERCERA PLATAFORMA MÓVIL
+movingPlatform(-2,10.5,-248,5,5,0xf97316,2,1.0,2.5);
+
+// META
+platform(-2,11,-260,10,10,0xfacc15);
+
+const goal=new THREE.Mesh(
+ new THREE.TorusGeometry(1.5,.2,16,40),
+ new THREE.MeshStandardMaterial({
+  color:0xffff00,
+  emissive:0x887700
+ })
+);
+goal.position.set(-2,13,-260);
+scene.add(goal);
+
+// CHECKPOINT
+const checkpoint=new THREE.Mesh(
+ new THREE.BoxGeometry(2,.2,2),
+ new THREE.MeshStandardMaterial({
+  color:0x00ff55,
+  emissive:0x006622
+ })
+);
+checkpoint.position.set(-3,3.2,-57);
+scene.add(checkpoint);
+
+// SEGUNDO CHECKPOINT (54%): aro verde que se pone amarillo al activarse
+const checkpoint2=new THREE.Mesh(
+ new THREE.TorusGeometry(.9,.18,12,32),
+ new THREE.MeshStandardMaterial({
+  color:0x00ff55,
+  emissive:0x008822
+ })
+);
+checkpoint2.position.set(9,7.3,-140);
+scene.add(checkpoint2);
+
+let checkpoint2Saved=false;
+
+// JUGADOR
+const EYE=1.7;
+const RADIUS=.35;
+
+const player={
+ x:0,y:EYE,z:3,
+ vy:0,
+ onGround:true,
+ jumps:0,
+ groundPlatform:null
+};
+
+let yaw=0,pitch=0;
+let playing=false,won=false;
+let doubleJump=false;
+let checkpointPos={x:0,y:0,z:3};
+let checkpointSaved=false;
+const keys={};
+
+const ability=document.getElementById("ability");
+const message=document.getElementById("message");
+
+document.getElementById("play").onclick=()=>{
+ playing=true;
+ document.getElementById("menu").style.display="none";
+ renderer.domElement.requestPointerLock?.();
+};
+
+document.addEventListener("mousemove",e=>{
+ if(document.pointerLockElement!==renderer.domElement)return;
+ yaw-=e.movementX*.002;
+ pitch-=e.movementY*.002;
+ pitch=Math.max(-1.4,Math.min(1.4,pitch));
+});
+
+document.addEventListener("keydown",e=>{
+ if(["Space","ArrowUp","ArrowDown"].includes(e.code))e.preventDefault();
+ if(!keys[e.code]&&e.code==="Space")jump();
+ keys[e.code]=true;
+});
+
+document.addEventListener("keyup",e=>keys[e.code]=false);
+
+function jump(){
+ if(!playing||won)return;
+ const maxJumps=doubleJump?2:1;
+ if(player.jumps<maxJumps){
+  player.vy=9;
+  player.jumps++;
+  player.onGround=false;
+  player.groundPlatform=null;
+ }
+}
+
+function respawn(){
+ player.x=checkpointPos.x;
+ player.y=checkpointPos.y+EYE;
+ player.z=checkpointPos.z;
+ player.vy=0;
+ player.jumps=0;
+ player.onGround=true;
+ player.groundPlatform=null;
+ message.textContent="¡Has caído! Vuelve a intentarlo.";
+}
+
+function update(dt,time){
+ if(!playing||won)return;
+
+ // ACTUALIZAR PLATAFORMAS MÓVILES
+ for(const p of movingPlatforms){
+  const m=p.moving;
+  const oldX=p.x;
+  const newX=m.startX+Math.sin(time*m.speed+m.phase)*m.range;
+  const deltaX=newX-oldX;
+
+  p.x=newX;
+  p.mesh.position.x=newX;
+
+  // SI EL JUGADOR ESTÁ ENCIMA, SE DESPLAZA CON LA PLATAFORMA
+  if(player.groundPlatform===p){
+   player.x+=deltaX;
+  }
+ }
+
+ // MOVIMIENTO DEL JUGADOR
+ const forward=(keys.KeyW?1:0)-(keys.KeyS?1:0);
+ const side=(keys.KeyD?1:0)-(keys.KeyA?1:0);
+ const length=Math.hypot(forward,side)||1;
+ const speed=8;
+
+ const fx=-Math.sin(yaw),fz=-Math.cos(yaw);
+ const rx=Math.cos(yaw),rz=-Math.sin(yaw);
+
+ player.x+=((fx*forward+rx*side)/length)*speed*dt;
+ player.z+=((fz*forward+rz*side)/length)*speed*dt;
+
+ // GRAVEDAD
+ const oldFeet=player.y-EYE;
+ player.vy-=22*dt;
+ player.y+=player.vy*dt;
+ const newFeet=player.y-EYE;
+ player.onGround=false;
+
+ // COLISIÓN CON PLATAFORMAS
+ let landing=null;
+
+ for(const p of platforms){
+  const insideX=Math.abs(player.x-p.x)<=p.w/2+RADIUS;
+  const insideZ=Math.abs(player.z-p.z)<=p.d/2+RADIUS;
+  const crossed=oldFeet>=p.y-.1&&newFeet<=p.y+.1;
+
+  if(insideX&&insideZ&&crossed&&player.vy<=0){
+   if(!landing||p.y>landing.y)landing=p;
+  }
+ }
+
+ if(landing){
+  player.y=landing.y+EYE;
+  player.vy=0;
+  player.onGround=true;
+  player.jumps=0;
+  player.groundPlatform=landing;
+
+  // ACTIVAR SEGUNDO CHECKPOINT (54%)
+  if(!checkpoint2Saved&&landing===checkpoint2Platform){
+   checkpoint2Saved=true;
+   checkpointPos={x:9,y:6.5,z:-140};
+
+   checkpoint2.material.color.set(0xffff00);
+   checkpoint2.material.emissive.set(0x887700);
+
+   message.textContent="¡SEGUNDO CHECKPOINT ACTIVADO!";
+  }
+ }else{
+  player.groundPlatform=null;
+ }
+
+ // OBSTÁCULOS
+ for(const h of hazards){
+  if(h.moving){
+   h.mesh.position.x=h.startX+Math.sin(time*1.8+h.phase)*2.1;
+  }
+
+  const hx=h.mesh.position.x;
+  const hz=h.mesh.position.z;
+  const hy=h.mesh.position.y;
+
+  const hitX=Math.abs(player.x-hx)<h.w/2+RADIUS;
+  const hitZ=Math.abs(player.z-hz)<h.d/2+RADIUS;
+  const playerBottom=player.y-EYE;
+  const playerTop=playerBottom+1.6;
+  const hitY=playerBottom<hy+h.h/2&&playerTop>hy-h.h/2;
+
+  if(hitX&&hitZ&&hitY){
+   respawn();
+   break;
+  }
+ }
+
+ // DESBLOQUEAR DOBLE SALTO
+ if(!doubleJump&&
+    Math.abs(player.x+3)<3.2&&
+    Math.abs(player.z+57)<3.2&&
+    player.onGround&&player.y-EYE>=2.9){
+
+  doubleJump=true;
+  checkpointSaved=true;
+  checkpointPos={x:-3,y:3,z:-57};
+  ability.textContent="Habilidad: ¡DOBLE SALTO! ✨";
+  message.textContent="¡DOBLE SALTO DESBLOQUEADO! Checkpoint guardado.";
+ }
+
+ // CAÍDA
+ if(player.y<-8){
+  respawn();
+ }
+
+ // META
+ if(Math.abs(player.x+2)<5&&
+    Math.abs(player.z+260)<5&&
+    player.y-EYE>=11){
+  won=true;
+  message.textContent="🏆 ¡HAS COMPLETADO EL OBBY!";
+ }
+
+ // PROGRESO
+ const progress=Math.max(0,Math.min(100,
+  Math.round((-player.z/260)*100)
+ ));
+ document.getElementById("progress").textContent=
+  "Progreso: "+progress+"%";
+
+ // CÁMARA
+ camera.position.set(player.x,player.y,player.z);
+ camera.rotation.order="YXZ";
+ camera.rotation.set(pitch,yaw,0);
+}
+
+let last=performance.now();
+
+function animate(now){
+ requestAnimationFrame(animate);
+ const dt=Math.min((now-last)/1000,.033);
+ last=now;
+
+ const time=now/1000;
+ powerup.rotation.y+=dt*1.5;
+ powerup.rotation.x+=dt*.5;
+ checkpoint2.rotation.y+=dt*1.2;
+
+ update(dt,time);
+ renderer.render(scene,camera);
+}
+requestAnimationFrame(animate);
+
+window.addEventListener("resize",()=>{
+ camera.aspect=innerWidth/innerHeight;
+ camera.updateProjectionMatrix();
+ renderer.setSize(innerWidth,innerHeight);
+});
+</script>
+</body>
+</html>
